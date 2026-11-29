@@ -1,0 +1,37 @@
+name: Parse Uploaded Resumes
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'assets/Seever_AD*.pdf'
+      - 'assets/Seever_General*.pdf'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  parse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Parse newest PDFs to JSON
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node scripts/parse-resumes.mjs
+
+      - name: Commit updated JSON
+        run: |
+          git config user.name "Resume Bot"
+          git config user.email "actions@github.com"
+          git add data/resume-ad.json data/resume-general.json
+          git diff --staged --quiet || git commit -m "chore: update parsed resume data"
+          git push

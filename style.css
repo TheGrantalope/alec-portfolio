@@ -101,11 +101,11 @@ header {
     height: 26px;
 }
 
-.social-right img.imdb-icon {
+.social-right img.imdb-logo {
     height: 40px;
     width: auto;
     display: block;
-    filter: brightness(0) invert(1);
+    filter: invert(1);
     transition: filter 0.2s ease, transform 0.2s ease;
 }
 

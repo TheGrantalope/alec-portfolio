@@ -6,8 +6,6 @@ const API_KEY = process.env.GEMINI_API_KEY;
 const MODEL = 'gemini-3.8-flash';
 const ASSETS_DIR = 'assets';
 
-if (!API_KEY) throw new Error('Missing GEMINI_API_KEY');
-
 const AD_SCHEMA = {
   type: 'OBJECT',
   properties: {
@@ -103,11 +101,9 @@ async function findNewestPdf(prefix) {
     let timestamp = 0;
 
     try {
-      // Use Git's last commit time for this file (works reliably in GitHub Actions)
       const out = execFileSync('git', ['log', '-1', '--format=%ct', '--', relPath], { encoding: 'utf8' }).trim();
       timestamp = Number(out) || 0;
     } catch {
-      // Fallback to local file mtime if running outside git
       const stat = await fs.stat(relPath);
       timestamp = Math.floor(stat.mtimeMs / 1000);
     }
@@ -123,55 +119,64 @@ async function parsePdf(prefix, outputPath, schema, prompt) {
   const pdfPath = await findNewestPdf(prefix);
   console.log(`Using newest ${prefix} PDF: ${pdfPath}`);
 
-  const pdfBuffer = await fs.readFile(pdfPath);
-  const base64Pdf = pdfBuffer.toString('base64');
+  let output = { pdfPath, fallbackToPdf: true };
 
-  let res;
-  for (let attempt = 1; attempt <= 4; attempt++) {
-    res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${API_KEY}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{
-            parts: [
-              { inline_data: { mime_type: 'application/pdf', data: base64Pdf } },
-              { text: prompt }
-            ]
-          }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            responseSchema: schema,
-            temperature: 0.1
+  if (API_KEY) {
+    try {
+      const pdfBuffer = await fs.readFile(pdfPath);
+      const base64Pdf = pdfBuffer.toString('base64');
+
+      let res;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${API_KEY}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{
+                parts: [
+                  { inline_data: { mime_type: 'application/pdf', data: base64Pdf } },
+                  { text: prompt }
+                ]
+              }],
+              generationConfig: {
+                responseMimeType: 'application/json',
+                responseSchema: schema,
+                temperature: 0.1
+              }
+            })
           }
-        })
+        );
+
+        if (res.status !== 503 && res.status !== 429) break;
+        if (attempt < 3) {
+          console.log(`API busy (${res.status}), retrying in ${attempt * 5}s...`);
+          await new Promise(r => setTimeout(r, attempt * 5000));
+        }
       }
-    );
 
-    if (res.status !== 503 && res.status !== 429) break;
-    if (attempt < 4) {
-      console.log(`API busy (${res.status}), retrying in ${attempt * 5}s...`);
-      await new Promise(r => setTimeout(r, attempt * 5000));
+      if (!res.ok) {
+        throw new Error(`Gemini API error (${res.status}): ${await res.text()}`);
+      }
+
+      const data = await res.json();
+      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) throw new Error(`Empty response for ${pdfPath}`);
+
+      const parsed = JSON.parse(rawText);
+      const isEmpty = (parsed.sections && parsed.sections.length === 0) ||
+                      (parsed.experienceSections && parsed.experienceSections.length === 0);
+      if (isEmpty) throw new Error(`Parsed JSON for ${pdfPath} appears empty.`);
+
+      output = { pdfPath, fallbackToPdf: false, ...parsed };
+      console.log(`Successfully parsed ${pdfPath} with Gemini.`);
+    } catch (err) {
+      console.warn(`Gemini failed for ${pdfPath}, falling back to PDF.js:`, err.message);
     }
+  } else {
+    console.warn(`No GEMINI_API_KEY found; using PDF.js fallback for ${pdfPath}.`);
   }
-
-  if (!res.ok) {
-    throw new Error(`Gemini API error (${res.status}): ${await res.text()}`);
-  }
-
-  const data = await res.json();
-  const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) throw new Error(`Empty response for ${pdfPath}`);
-
-  const parsed = JSON.parse(rawText);
-
-  const isEmpty = (parsed.sections && parsed.sections.length === 0) ||
-                  (parsed.experienceSections && parsed.experienceSections.length === 0);
-  if (isEmpty) throw new Error(`Parsed JSON for ${pdfPath} appears empty; aborting.`);
-
-  // Attach the active PDF path so resume.html updates its download links automatically
-  const output = { pdfPath, ...parsed };
 
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   await fs.writeFile(outputPath, JSON.stringify(output, null, 2) + '\n', 'utf8');

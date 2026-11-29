@@ -90,7 +90,13 @@
         <p class="copyright">&copy; 2026 Alec Seever. All rights reserved.</p>
     </footer>
 
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script>
+        if (window.pdfjsLib) {
+            pdfjsLib.GlobalWorkerOptions.workerSrc =
+                'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+
         const tabs = document.querySelectorAll('.resume-tab');
         const panels = document.querySelectorAll('.resume-panel');
         const downloadBtn = document.getElementById('resume-download-btn');
@@ -121,7 +127,41 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;');
 
+        async function renderPdfFallback(containerId, pdfPath) {
+            const container = document.getElementById(containerId);
+            if (!window.pdfjsLib || !pdfPath) return;
+
+            container.innerHTML = '<p style="color:#888;text-align:center;">Loading resume...</p>';
+            try {
+                const pdf = await pdfjsLib.getDocument(pdfPath).promise;
+                container.innerHTML = '';
+
+                for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+                    const page = await pdf.getPage(pageNum);
+                    const viewport = page.getViewport({ scale: 2 });
+                    const canvas = document.createElement('canvas');
+                    const ctx = canvas.getContext('2d');
+                    canvas.width = viewport.width;
+                    canvas.height = viewport.height;
+                    canvas.style.width = '100%';
+                    canvas.style.height = 'auto';
+                    canvas.style.display = 'block';
+                    canvas.style.marginBottom = '1.5rem';
+                    canvas.style.borderRadius = '4px';
+
+                    container.appendChild(canvas);
+                    await page.render({ canvasContext: ctx, viewport }).promise;
+                }
+            } catch (err) {
+                console.error('PDF.js fallback failed:', err);
+                container.innerHTML = `<p style="color:#aaa;text-align:center;">Preview unavailable. <a href="${esc(pdfPath)}" target="_blank" style="color:var(--accent-color);">Open PDF directly ↗</a></p>`;
+            }
+        }
+
         async function loadResumes() {
+            const adTab = document.querySelector('[data-target="tab-ad"]');
+            const genTab = document.querySelector('[data-target="tab-general"]');
+
             try {
                 const [adRes, genRes] = await Promise.all([
                     fetch('data/resume-ad.json'),
@@ -130,27 +170,39 @@
 
                 if (adRes.ok) {
                     const adData = await adRes.json();
-                    renderAD(adData);
                     if (adData.pdfPath) {
-                        const adTab = document.querySelector('[data-target="tab-ad"]');
                         adTab.dataset.pdf = adData.pdfPath;
                         document.getElementById('footer-ad-pdf').href = adData.pdfPath;
                         if (adTab.classList.contains('active')) syncDownloadButton(adTab);
                     }
+                    if (!adData.fallbackToPdf && adData.sections?.length) {
+                        renderAD(adData);
+                    } else {
+                        renderPdfFallback('tab-ad', adData.pdfPath || adTab.dataset.pdf);
+                    }
+                } else {
+                    renderPdfFallback('tab-ad', adTab.dataset.pdf);
                 }
 
                 if (genRes.ok) {
                     const genData = await genRes.json();
-                    renderGeneral(genData);
                     if (genData.pdfPath) {
-                        const genTab = document.querySelector('[data-target="tab-general"]');
                         genTab.dataset.pdf = genData.pdfPath;
                         document.getElementById('footer-general-pdf').href = genData.pdfPath;
                         if (genTab.classList.contains('active')) syncDownloadButton(genTab);
                     }
+                    if (!genData.fallbackToPdf && genData.experienceSections?.length) {
+                        renderGeneral(genData);
+                    } else {
+                        renderPdfFallback('tab-general', genData.pdfPath || genTab.dataset.pdf);
+                    }
+                } else {
+                    renderPdfFallback('tab-general', genTab.dataset.pdf);
                 }
             } catch (err) {
                 console.error('Failed to load resume data:', err);
+                renderPdfFallback('tab-ad', adTab.dataset.pdf);
+                renderPdfFallback('tab-general', genTab.dataset.pdf);
             }
         }
 

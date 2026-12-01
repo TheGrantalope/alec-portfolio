@@ -16,11 +16,9 @@
   <defs
      id="defs1" />
 <style>
-    .as-letters { fill: #000000 !important; }
-    @media (prefers-color-scheme: dark) {
-      .as-letters { fill: #ffffff !important; }
-    }
+    .as-letters { fill: #ffffff !important; }
   </style>
+  <rect width="100%" height="100%" fill="#121212" />
   <sodipodi:namedview
      id="namedview1"
      pagecolor="#ffffff"

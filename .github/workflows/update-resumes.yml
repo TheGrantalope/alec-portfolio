@@ -1,4 +1,4 @@
-name: Parse Uploaded Resumes
+name: Update Resume Links
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 jobs:
-  parse:
+  update-links:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,15 +23,13 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Parse newest PDFs to JSON
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - name: Update resume PDF links in HTML
         run: node scripts/parse-resumes.mjs
 
-      - name: Commit updated JSON
+      - name: Commit updated HTML
         run: |
           git config user.name "Resume Bot"
           git config user.email "actions@github.com"
-          git add data/resume-ad.json data/resume-general.json
-          git diff --staged --quiet || git commit -m "chore: update parsed resume data"
+          git add *.html
+          git diff --staged --quiet || git commit -m "chore: update resume PDF links"
           git push
